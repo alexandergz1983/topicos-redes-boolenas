@@ -1,0 +1,7 @@
+targets, factors
+B, p
+E, a | (!B & p)
+M, a | h
+a, (B & p) & !E & !M
+h, ((E & a) | (B & p)) & !M
+p, !(B | E) & !a & !h
