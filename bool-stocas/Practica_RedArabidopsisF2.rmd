@@ -1,0 +1,237 @@
+---
+title: "Redes Booleanas Estocásticas: El Paisaje Epigenético de Waddington"
+subtitle: "Práctica de Biología de Sistemas - Morfogénesis Floral en Arabidopsis thaliana"
+author: "Departamento de Biología de Sistemas"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    default
+  pdf_document:
+    latex_engine: xelatex
+---
+
+# Introducción Teórica
+
+En la biología del desarrollo, el **Paisaje Epigenético de Waddington** es una metáfora fundamental. Imaginemos una canica rodando por un paisaje montañoso hacia valles profundos. 
+* **Los Valles (Atractores)**: Representan los tipos celulares estables (ej. sépalo, pétalo, estambre, carpelo).
+* **Las Cuencas de Atracción**: Son las laderas que conducen a ese valle.
+* **El Ruido ($p$)**: En la vida real, la expresión génica tiene fluctuaciones. Este "ruido" puede darle a la canica la energía suficiente para saltar de un valle a otro (transdiferenciación).
+
+En esta práctica, utilizaremos el modelo clásico de la red de determinación del destino celular floral de *Arabidopsis thaliana*. Pasaremos de una red determinista a una estocástica mediante Cadenas de Markov, replicando la metodología del artículo seminal de Álvarez-Buylla et al. (2008).
+
+---
+
+# Configuración del Entorno
+
+```{r setup, include=TRUE, message=FALSE, warning=FALSE}
+# Carga de librerías
+library(BoolNet)
+library(BoolNetPerturb)
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+
+# Configuración de gráficos
+knitr::opts_chunk$set(warning = FALSE, message = FALSE, fig.width = 10, fig.height = 6)
+```
+
+# Parte 1: Carga de la Red y Mapeo Biológico de los Atractores
+Cargamos la red y buscamos sus estados estables (atractores) en un entorno sin ruido.
+
+```{r}
+# Ruta al archivo de la red. Ajusta si es necesario.
+ruta_red <- "ATH_flower_cell_fate_determination.net.txt"
+
+if(!file.exists(ruta_red)) {
+  stop("El archivo de la red no se encuentra en tu directorio de trabajo.")
+}
+
+net <- loadNetwork(ruta_red)
+
+# Obtenemos los atractores
+attr <- getAttractors(net)
+cat("La red converge a", length(attr$attractors), "atractores de punto fijo.\n")
+```
+
+**Mapeo Biológico de los Atractores**
+
+Basándonos en las reglas lógicas (Modelo ABC) y los estados binarios, hemos decodificado exactamente qué representa cada atractor en nuestra red:
+
+![figura](fig/1.png)
+
+# Parte 2: El Paisaje Epigenético y la Matriz de Markov
+La función epigeneticLandscape modela la matriz de Markov introduciendo una probabilidad de error (ruido) p en las reglas lógicas.
+
+```{r}
+# 1. Modelo con ruido (Estocástico, p = 0.01 como en el artículo)
+EL <- epigeneticLandscape(net, p = 0.01) 
+
+# 2. Modelo sin ruido (Determinista, p = 0)
+ELO <- epigeneticLandscape(net, p = 0) 
+
+# Convertimos a matriz para operaciones algebraicas
+P_total <- as.matrix(EL)
+```
+**Filtrado de Atractores Florales (Paso Crucial)**
+
+El artículo de Álvarez-Buylla et al. excluye los atractores de inflorescencia (I1-I4) para estudiar la dinámica floral, ya que están "separados" en el paisaje epigenético y requieren señales inductoras externas.
+
+```{r}
+# ==========================================
+# FILTRADO DE ATRACTORES FLORALES
+# ==========================================
+
+# 1. Asegurarnos de que P_total existe (Matriz de Markov completa de 10x10)
+P_total <- as.matrix(EL)
+
+# 2. Definimos los índices de los 6 atractores florales (basado en nuestro mapeo biológico)
+indices_florales <- c(1, 2, 3, 4, 6, 7) 
+
+# 3. Creamos la submatriz de Markov de 6x6 extrayendo solo esos índices
+# CORRECCIÓN: Usar 'indices_florales' en ambos lados de la coma
+P_floral <- P_total[indices_florales, indices_florales]
+
+# 4. Renombramos filas y columnas en el orden exacto de nuestro mapeo biológico
+nombres_florales <- c("Carpelo", "Sepalo", "Estambre1", "Petalo1", "Estambre2", "Petalo2")
+rownames(P_floral) <- colnames(P_floral) <- nombres_florales
+
+# 5. Visualizamos la matriz de transición floral
+print(round(P_floral, 4))
+```
+
+# Parte 3: Tamaños de las Cuencas vs. Estabilidad
+
+**Concepto Biológico:** En los modelos booleanos deterministas (sin ruido), solemos asumir que un atractor con una "cuenca de atracción" más grande (más estados iniciales que conducen a él) es inherentemente más estable. ¿Ocurre lo mismo cuando introducimos ruido estocástico? Vamos a comprobarlo.
+
+En un modelo determinista, un atractor con una cuenca de atracción más grande "atrae" más estados iniciales. ¿Significa esto que es más estable frente al ruido? Vamos a graficar el tamaño de la cuenca contra la probabilidad de permanecer en el atractor (la diagonal de nuestra matriz de Markov).
+
+```{r basin_sizes, fig.width=8, fig.height=6}
+# 1. Extraer los tamaños de las cuencas de los 10 atractores
+basinsize <- sapply(attr$attractors, function(x) x$basinSize)
+
+# 2. Normalizar respecto al espacio total de estados (2^13 = 8192)
+basin_norm <- basinsize / (2^13)
+
+# 3. Extraer la estabilidad (probabilidad de no salir) de la matriz completa de 10x10
+estabilidad <- diag(P_total)
+
+# 4. Crear Data Frame para ggplot2
+df_basin <- data.frame(
+  Estabilidad = estabilidad, 
+  Cuenca = basin_norm, 
+  Atractor = 1:10,
+  Tipo = ifelse(1:10 %in% indices_florales, "Floral", "Inflorescencia")
+)
+
+# 5. Graficar
+library(ggplot2)
+
+ggplot(df_basin, aes(x = Estabilidad, y = Cuenca, color = Tipo, label = Atractor)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_text(vjust = -1, size = 3) +
+  geom_smooth(method = "lm", se = FALSE, color = "black", linetype = "dashed") +
+  scale_color_manual(values = c("Floral" = "steelblue", "Inflorescencia" = "gray40")) +
+  labs(title = "Estabilidad vs Tamaño de Cuenca de Atracción",
+       subtitle = "¿Las cuencas más grandes son siempre más estables?",
+       x = "Probabilidad de permanecer (Diagonal de P)",
+       y = "Tamaño de cuenca normalizado (%)",
+       color = "Tipo de Atractor") +
+  theme_minimal(base_size = 12)
+```
+
+**Interpretación:** Puedes ver claramente que los atractores 1 y 6 (Carpelo y Estambre, en azul arriba a la derecha) tienen las cuencas más grandes
+
+El atractor 4 (Pétalo, abajo a la izquierda) tiene una cuenca muy pequeña (~0.01) pero mantiene una estabilidad razonable.
+
+**Conclusión visual:** Los puntos no siguen perfectamente la línea punteada, lo que confirma que el tamaño de la cuenca no determina linealmente la estabilidad. 
+
+### Parte 4: Simulación de Dinámica Poblacional
+
+**Concepto Biológico:** Aquí simularemos una población de 20,000 células que inician su desarrollo en el estado de **Sépalo**. Usaremos la matriz `P_floral` para simular cómo el ruido estocástico impulsa a la población a transicionar hacia Pétalos, Carpelos y Estambres a lo largo del tiempo.
+
+
+# Parte 4: Simulación de Dinámica Poblacional
+
+Simularemos una población de células. 
+
+
+```{r markov_chain_simulation, fig.width=10, fig.height=6}
+# ==========================================
+# PARTE 4: SIMULACIÓN (CÓDIGO CORREGIDO)
+# ==========================================
+
+# 1. Parámetros
+Nsteps <- 140
+iterations <- 20000
+r_floral <- nrow(P_floral) 
+
+# 2. Condición Inicial (Sépalo)
+# Buscamos el índice del sépalo en nuestra matriz P_floral
+indice_sepalo <- which(rownames(P_floral) == "Sepalo")
+if(length(indice_sepalo) == 0) stop("Error: No se encontró 'Sepalo' en rownames(P_floral)")
+
+# Inicializar matriz
+V <- matrix(indice_sepalo, nrow = iterations, ncol = Nsteps)
+
+# 3. Bucle de Simulación
+set.seed(123)
+for (jj in 1:iterations){
+  for (i in 2:Nsteps){
+    # Usar V[jj, i-1] para indexar la fila correcta de P_floral
+    V[jj, i] <- sample(r_floral, 1, prob = P_floral[V[jj, i-1], ]) 
+  }
+}
+
+# 4. Calcular Probabilidades
+probs_abs <- matrix(NA, nrow = Nsteps, ncol = r_floral)
+for (k in 1:r_floral) {
+  probs_abs[, k] <- colMeans(V == k)
+}
+
+# 5. Normalización
+probs_norm <- probs_abs
+for (k in 1:r_floral) {
+  max_k <- max(probs_abs[, k])
+  if (max_k > 0) probs_norm[, k] <- probs_abs[, k] / max_k
+}
+
+# 6. Preparar Data Frame para ggplot (CORRECCIÓN CLAVE)
+# Convertimos a data.frame y asignamos nombres de columna EXPLÍCITOS
+df_plot <- as.data.frame(probs_norm)
+colnames(df_plot) <- rownames(P_floral) # ¡Importante! Usar los nombres de la matriz
+df_plot$Tiempo <- 1:Nsteps
+
+# Pasar a formato largo
+library(tidyr)
+df_long <- pivot_longer(df_plot, 
+                        cols = rownames(P_floral), # Seleccionar columnas por nombre
+                        names_to = "Atractor", 
+                        values_to = "Prob_Relativa")
+
+# Asegurar que 'Atractor' sea un factor con niveles ordenados
+df_long$Atractor <- factor(df_long$Atractor, levels = rownames(P_floral))
+
+# 7. Gráfico
+library(ggplot2)
+
+ggplot(df_long, aes(x = Tiempo, y = Prob_Relativa, color = Atractor)) +
+  geom_line(linewidth = 1) +
+  # Definir colores manuales para cada atractor
+  scale_color_manual(values = c(
+    "Carpelo" = "cyan", 
+    "Sepalo" = "red", 
+    "Estambre1" = "blue", 
+    "Petalo1" = "orange", 
+    "Estambre2" = "darkblue", 
+    "Petalo2" = "yellow"
+  )) +
+  labs(title = "Secuencia Temporal de Atractores Florales (Normalizada)",
+       subtitle = "Inicio en Sépalo (t=1). Ruido p=0.01.",
+       x = "Tiempo (Pasos de Markov)",
+       y = "Probabilidad Relativa (Normalizada)",
+       color = "Destino Celular") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "right")
+```
+![figura2](fig/2.png)
+

@@ -1,0 +1,437 @@
+---
+title: 'Redes Booleanas Estocásticas: El Paisaje Epigenético de Waddington'
+author: "Departamento de Biología de Sistemas"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    default
+  pdf_document:
+    latex_engine: xelatex
+subtitle: "Práctica de Biología de Sistemas - Destino Celular en Arabidopsis thaliana"
+---
+
+# Introducción Teórica
+
+En la biología del desarrollo, el **Paisaje Epigenético de Waddington** es una metáfora fundamental. Imaginemos una canica rodando por un paisaje montañoso hacia valles profundos. 
+* **Los Valles (Atractores)**: Representan los tipos celulares o destinos celulares estables.
+* **Las Cuencas de Atracción**: Son las laderas que conducen a ese valle.
+* **El Ruido ($p$)**: En la vida real, la expresión génica tiene fluctuaciones. Este "ruido" puede darle a la canica la energía suficiente para saltar de un valle a otro (transdiferenciación).
+
+En esta práctica, utilizaremos el modelo clásico de 13 genes de la red de determinación del destino celular floral de *Arabidopsis thaliana* (Mendoza & Álvarez-Buylla). Pasaremos de una red determinista a una estocástica mediante Cadenas de Markov.
+
+---
+
+# Configuración del Entorno
+
+```{r setup, include=TRUE, message=FALSE, warning=FALSE}
+# Instalación de paquetes (ejecutar solo si no los tienen instalados)
+# install.packages(c("BoolNet", "Rlab", "BoolFilter", "dplyr", "remotes"))
+# remotes::install_github("mar-esther23/boolnet-perturb")
+
+# Carga de librerías
+library(BoolNet)
+library(BoolNetPerturb)
+library(Rlab)
+library(BoolFilter)
+library(dplyr)
+
+# Configuración de gráficos
+knitr::opts_chunk$set(warning = FALSE, message = FALSE, fig.width = 8, fig.height = 6)
+```
+
+# Parte 1: Carga de la Red y Atractores Deterministas
+Vamos a cargar la red del artículo "morphogenesis" (la red de Arabidopsis).
+Nota: Asegúrate de tener el archivo .net en tu directorio de trabajo. He ajustado la ruta para que sea relativa y no dependa de la carpeta de un usuario específico.
+
+```{r}
+# Cargamos la red y la guardamos en el objeto 'net'
+ruta_red <- "ATH_flower_cell_fate_determination.net.txt"
+
+if(!file.exists(ruta_red)) {
+  stop("El archivo de la red no se encuentra en tu directorio de trabajo. Por favor, descárgalo.")
+}
+
+net <- loadNetwork(ruta_red)
+
+# Visualizamos la topología de la red
+plotNetworkWiring(net, main = "Red de Determinación Floral (A. thaliana)")
+```
+
+**Obtención de Atractores**
+
+En un modelo sin ruido, el sistema siempre caerá en uno de sus estados estables.
+
+```{r}
+# Obtenemos los atractores y los guardamos en el objeto 'attr'
+attr <- getAttractors(net)
+
+# Imprimimos la estructura. Nos dice que tenemos 10 atractores:
+# 6 órganos de floración y 4 meristemos de inflorescencia (IM)
+print(attr)
+
+# Graficamos los atractores mediante vectores de ceros y unos (estados binarios)
+par(mfrow = c(1,1))
+plotAttractors(attr, main = "Perfiles de Expresión de los 10 Atractores")
+```
+
+**Interpretación:** Si contrastamos esta gráfica con la Figura 1 del artículo original, veremos que corresponde al orden de diferenciación de los estados de morfogénesis.
+
+# Parte 2: El Paisaje Epigenético y la Matriz de Markov
+
+La función epigeneticLandscape modela la matriz de Markov.
+
+**Concepto clave:** Un proceso de Márkov es aquel donde la probabilidad de que ocurra un evento depende solamente del **evento inmediatamente anterior**.
+
+**El parámetro p:** Representa la probabilidad de ruido (mutación o error transcricional). En el artículo se usa p=0.01 (1%).
+
+```{r}
+# 1. Modelo con ruido (Estocástico)
+# p = 0.01 -> probabilidad de que se aplique el ruido en cada nodo
+EL <- epigeneticLandscape(net, p = 0.01) 
+
+# 2. Modelo sin ruido (Determinista)
+# p = 0 -> matriz de Markov discreta
+ELO <- epigeneticLandscape(net, p = 0) 
+
+# Visualizamos ambas matrices
+View(EL)
+View(ELO)
+```
+
+**Análisis de las Matrices**
+
+**Matriz ELO (p=0):** Es determinista y discreta. Los atractores no pueden desobedecer las reglas. El atractor 1 solo va al 1, el 2 al 2, etc. (Estado estacionario puro).
+
+**Matriz EL (p=0.01):** Es estocástica. El factor de ruido (η>0) permite transiciones.
+
+¿Cuál es la probabilidad de pasar, por ejemplo, del atractor 5 al 3 con p=0.01?
+
+```{r}
+# Extraemos probabilidades específicas usando índices [fila, columna]
+prob_5_to_3 <- EL[5, 3]
+prob_1_to_2 <- EL[1, 2]
+
+cat("Probabilidad de transición 5 -> 3:", prob_5_to_3, "\n")
+cat("Probabilidad de transición 1 -> 2:", prob_1_to_2, "\n")
+```
+
+**Filtrado de Transiciones Relevantes**
+
+Si quisiéramos obtener aquellos valores de probabilidad que son iguales o superiores al 1% (0.01) pero menores al 90% (para ver transiciones reales, no la permanencia en el mismo atractor), podemos implementarlo de forma eficiente en R:
+
+```{r}
+# Buscamos los índices donde la probabilidad está entre 0.01 y 0.9
+transiciones_relevantes <- which(EL >= 0.01 & EL < 0.9, arr.ind = TRUE)
+
+# Creamos un data frame con los resultados
+resultados <- data.frame(
+  Atractor_Origen = transiciones_relevantes[, 1],
+  Atractor_Destino = transiciones_relevantes[, 2],
+  Probabilidad = EL[transiciones_relevantes]
+)
+
+# Ordenamos de mayor a menor probabilidad para facilitar el análisis
+resultados <- resultados %>% arrange(desc(Probabilidad))
+print(resultados)
+```
+
+# Parte 3: Tamaños de las Cuencas vs. Estabilidad
+
+**Recordatorio:** Una cuenca de atracción es el conjunto de estados iniciales que llevan al sistema a un atractor. En modelos booleanos discretos, solemos asumir que el tamaño de la cuenca gobierna la probabilidad de caer en ella. 
+
+¿Ocurre lo mismo en redes estocásticas?
+
+
+```{r}
+# Extraemos el tamaño de las cuencas de atracción (basinSize)
+# Usamos sapply para aplicar la extracción a cada atractor de forma limpia
+basinsize <- sapply(attr$attractors, function(x) x$basinSize)
+
+# Normalizamos los tamaños (0 a 100%) en relación al número total de variables (n=13)
+# El espacio de estados total es 2^13
+n <- 13 
+basinsize_norm <- basinsize / (2^n)
+
+print(basinsize_norm)
+```
+
+***Ejemplo de interpretación:*** El atractor 6 tiene una cuenca normalizada de ~0.37 (37%). Esto significa que tiene un 37% de probabilidad de capturar cualquier estado inicial aleatorio del sistema.
+
+
+**Gráfico 1: Estabilidad (Diagonal) vs Tamaño de Cuenca**
+
+Vamos a graficar la probabilidad de permanecer en un atractor (extraída de la diagonal de la matriz de Markov EL) contra el tamaño de las cuencas normalizado.
+
+```{r}
+# Extraemos la diagonal de la matriz EL (probabilidad de no salir del atractor)
+estabilidad <- diag(as.matrix(EL))
+
+par(mfrow = c(1,1))
+plot(estabilidad, basinsize_norm, 
+     pch = 20, cex = 1.5, col = "steelblue",
+     xlab = "Probabilidad de permanecer en el atractor (Estabilidad)", 
+     ylab = "Tamaño de cuenca normalizado",
+     main = "Relación entre Estabilidad y Tamaño de Cuenca",
+     cex.lab = 1.1, cex.main = 1.2)
+
+# Trazamos una línea diagonal de referencia para ver si hay correlación lineal
+lines(x = c(min(estabilidad), max(estabilidad)), 
+      y = c(min(basinsize_norm), max(basinsize_norm)), 
+      col = "red", lty = 2, lwd = 2)
+
+# Añadimos los números de los atractores para identificarlos
+text(estabilidad, basinsize_norm, labels = 1:10, pos = 3, cex = 0.8, col = "darkgreen")
+```
+
+***Conclusión 1:*** Aunque inicialmente parece que a mayor tamaño normalizado de la cuenca, mayor probabilidad de permanecer en el atractor, las distribuciones no se posicionan directamente sobre la diagonal roja. No hay una correlación lineal perfecta.
+
+**Gráfico 2: Transición Específica vs Tamaño de Cuenca**
+
+Adicionalmente, veamos la probabilidad de transición desde cualquier atractor hacia el Atractor 2 (EL[,2]), y si esto es afectado por el tamaño de la cuenca de origen.
+
+```{r}
+# Extraemos la columna 2 de la matriz EL (probabilidad de ir al atractor 2)
+prob_ir_a_2 <- as.matrix(EL)[, 2]
+
+plot(prob_ir_a_2, basinsize_norm, 
+     pch = 20, cex = 1.5, col = "darkorange",
+     xlab = "Probabilidad de transición hacia el Atractor 2",
+     ylab = "Tamaño de cuenca normalizado", 
+     main = "Transición al Atractor 2 vs Tamaño de Cuenca",
+     cex.lab = 1.1, cex.main = 1.2)
+
+lines(x = c(min(prob_ir_a_2), max(prob_ir_a_2)), 
+      y = c(min(basinsize_norm), max(basinsize_norm)), 
+      col = "red", lty = 2, lwd = 2)
+```
+
+***Conclusión 2:*** El efecto de las transiciones no se atribuye directamente al tamaño de las cuencas. 
+
+**En definitiva:** aunque el tamaño de la cuenca importa, no es un determinante directo de la robustez estocástica. Las "barreras" topológicas de la red juegan un rol crucial.
+
+***Nota sobre la magnitud del ruido:*** Según la Figura 7 del artículo original, la única forma de que el sistema pase de inflorescencia a florescencia de manera masiva es aumentando significativamente el ruido (p).
+
+# Parte 4: Simulación de Cadenas de Markov en el Tiempo
+
+Ahora utilizaremos la matriz de Markov EL para simular la trayectoria temporal del sistema. Si empiezas en el atractor 1, después de 100 pasos, ¿cuál es la probabilidad de permanecer en 1 o pasar a otro?
+
+```{r}
+# Convertimos el objeto EL a matriz para operaciones algebraicas
+P <- as.matrix(EL)
+
+Nsteps <- 100       # Número de pasos de tiempo
+r <- nrow(P)        # Número de atractores (10)
+```
+
+Simulación 1: Una sola célula (Una realización de la cadena)
+
+```{r}
+# Creamos un vector vacío para guardar la trayectoria
+v <- vector("numeric", Nsteps)
+
+# Condición inicial: Empezamos en el atractor 1
+v[1] <- 1 
+
+# Bucle para simular la cadena de Markov
+for (i in 2:Nsteps){
+  # muestrea el nuevo estado basado en la fila de la matriz P correspondiente al estado actual
+  v[i] <- sample(1:r, 1, prob = P[v[i-1], ]) 
+}
+
+# Graficamos la trayectoria de esta sola célula
+matplot(v, type = "l", lwd = 2.5, col = "darkgreen",  
+        xlab = "Tiempo (Pasos)", ylab = "Índice del Atractor",
+        main = "Trayectoria Estocástica de una Sola Célula")
+```
+
+***Nota:*** Cada vez que ejecutes este for, verás algo diferente. Esto es la esencia de la estocasticidad.
+
+**Simulación 2:** **Población de 500 células (Promedios poblacionales)**
+
+Para ver la verdadera probabilidad, necesitamos iterar el proceso para 500 células y sacar promedios de las veces que cada atractor fue visitado en cada paso de tiempo.
+
+```{r}
+iterations <- 500 # Número de células a simular
+
+# Matriz para guardar las cadenas: Filas = Células, Columnas = Tiempo
+V <- matrix(nrow = iterations, ncol = Nsteps)
+
+# Condición inicial: Todas las células empiezan en el atractor 1
+V[, 1] <- rep(1, iterations)
+
+# Bucle anidado corregido
+for (jj in 1:iterations){
+  for (i in 2:Nsteps){
+    # CORREGIDO: Usamos V[jj, i-1] (el estado actual de la célula jj)
+    V[jj, i] <- sample(1:r, 1, prob = P[V[jj, i-1], ]) 
+  }
+}
+```
+
+**Visualización de las Probabilidades Poblacionales**
+
+Graficamos múltiples series de tiempo en un mismo plano de forma elegante, calculamos las medias por columna y usamos matplot.
+
+```{r}
+# Calculamos la probabilidad (proporción) de estar en cada atractor en cada tiempo
+# colMeans(V == k) nos da la fracción de células en el atractor k en el tiempo t
+probs_tiempo <- matrix(NA, nrow = Nsteps, ncol = r)
+for (k in 1:r) {
+  probs_tiempo[, k] <- colMeans(V == k)
+}
+
+# Graficamos todas las trayectorias poblacionales en un solo gráfico
+tiempo <- 1:Nsteps
+matplot(tiempo, probs_tiempo, type = "l", lwd = 2, lty = 1,
+        xlab = "Tiempo (Pasos de Markov)", 
+        ylab = "Probabilidad Poblacional",
+        main = "Dinámica Poblacional: Escape del Atractor 1",
+        col = rainbow(r))
+
+# Añadimos la leyenda
+legend("topright", legend = paste("Atractor", 1:r), 
+       col = rainbow(r), lty = 1, lwd = 2, cex = 0.7, title = "Destinos")
+```
+
+**Análisis Final de la Simulación**
+
+ - **Tiempo t=1:** La probabilidad es 1.0 para el Atractor 1 y 0 para el resto (condición inicial).
+ - **Tiempo t=100:** La probabilidad de permanecer en el Atractor 1 decae, y otros atractores (especialmente los órganos florales) comienzan a "poblarse".
+
+**Conclusión Biológica:** Esto modela cómo, debido al ruido intrínseco (p=0.01), una población de células madre (meristemo de inflorescencia) puede comenzar a diferenciarse espontáneamente en órganos florales a lo largo del tiempo, explorando el paisaje epigenético sin necesidad de una señal externa direccional constante.
+
+```{r}
+# ==========================================
+# SIMULACIÓN DE CADENA DE MARKOV CORREGIDA
+# ==========================================
+
+P <- as.matrix(EL)
+Nsteps <- 100
+iterations <- 500
+r <- nrow(P)
+
+# Matriz para guardar las cadenas
+V <- matrix(nrow = iterations, ncol = Nsteps)
+
+# Condición inicial: Todas empiezan en el atractor 1 (ajusta si es necesario)
+V[, 1] <- rep(1, iterations)
+
+# Bucle anidado CORREGIDO
+set.seed(123)  # Para reproducibilidad
+for (jj in 1:iterations){
+  for (i in 2:Nsteps){
+    # CORRECCIÓN: Usar V[jj, i-1] en lugar de v[i-1]
+    V[jj, i] <- sample(r, 1, prob = P[V[jj, i-1], ])
+  }
+}
+
+# ==========================================
+# CÁLCULO DE PROBABILIDADES POBLACIONALES
+# ==========================================
+
+probs_tiempo <- matrix(NA, nrow = Nsteps, ncol = r)
+for (k in 1:r) {
+  probs_tiempo[, k] <- colMeans(V == k)
+}
+
+# ==========================================
+# GRÁFICO 1: Probabilidades absolutas (como el que hiciste)
+# ==========================================
+
+tiempo <- 1:Nsteps
+matplot(tiempo, probs_tiempo, type = "l", lwd = 2, lty = 1,
+        xlab = "Tiempo (Pasos de Markov)", 
+        ylab = "Probabilidad Poblacional",
+        main = "Dinámica Poblacional: Escape del Atractor 1\n(Probabilidades Absolutas)",
+        col = rainbow(r))
+
+legend("topright", legend = paste("Atractor", 1:r), 
+       col = rainbow(r), lty = 1, lwd = 2, cex = 0.7, title = "Destinos")
+
+# ==========================================
+# GRÁFICO 2: Probabilidades normalizadas (COMO EL ARTÍCULO)
+# ==========================================
+
+# Normalizar cada curva dividiendo por su máximo
+probs_normalizadas <- probs_tiempo
+for (k in 1:r) {
+  max_prob <- max(probs_tiempo[, k])
+  if (max_prob > 0) {
+    probs_normalizadas[, k] <- probs_tiempo[, k] / max_prob
+  }
+}
+
+# Crear gráfico de líneas múltiples con ggplot2 (más elegante)
+library(ggplot2)
+library(reshape2)
+
+# Convertir a formato largo para ggplot
+df_plot <- as.data.frame(probs_normalizadas)
+df_plot$tiempo <- tiempo
+df_long <- melt(df_plot, id.vars = "tiempo", 
+                variable.name = "Atractor", 
+                value.name = "Probabilidad")
+
+# Graficar
+ggplot(df_long, aes(x = tiempo, y = Probabilidad, color = Atractor)) +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = rainbow(r),
+                     labels = paste("Atractor", 1:r)) +
+  labs(title = "Secuencia Temporal de Atractores (Probabilidades Normalizadas)",
+       subtitle = "Cada curva normalizada a su máximo = 1.0",
+       x = "Tiempo (Pasos de Markov)",
+       y = "Probabilidad Relativa (Normalizada)") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "right",
+        plot.title = element_text(face = "bold", size = 14),
+        panel.grid.minor = element_blank()) +
+  scale_x_continuous(breaks = seq(0, 100, by = 20))
+
+# ==========================================
+# GRÁFICO 3: Identificar picos temporales
+# ==========================================
+
+# Encontrar el tiempo de máximo para cada atractor
+picos <- data.frame(
+  Atractor = 1:r,
+  Tiempo_Pico = apply(probs_tiempo, 2, which.max),
+  Prob_Max = apply(probs_tiempo, 2, max)
+)
+
+print("Tiempos de máxima probabilidad para cada atractor:")
+print(picos[order(picos$Tiempo_Pico), ])
+
+# Visualizar los picos
+matplot(tiempo, probs_normalizadas, type = "l", lwd = 2, lty = 1,
+        col = rainbow(r),
+        xlab = "Tiempo (Pasos de Markov)",
+        ylab = "Probabilidad Normalizada",
+        main = "Secuencia Temporal de Transiciones entre Atractores")
+legend("topright", legend = paste("Atractor", 1:r),
+       col = rainbow(r), lty = 1, lwd = 2, cex = 0.7)
+
+# Marcar los picos con puntos
+for (k in 1:r) {
+  points(picos$Tiempo_Pico[k], 1, pch = 19, col = rainbow(r)[k], cex = 1.5)
+}
+```
+```{r}
+# ==========================================
+# IDENTIFICAR QUÉ ATRACTOR CORRESPONDE A QUÉ TIPO CELULAR
+# ==========================================
+
+# Imprimir los perfiles de expresión de cada atractor
+for (i in 1:length(attr$attractors)) {
+  cat("\n=== Atractor", i, "===\n")
+  print(attr$attractors[[i]]$state)
+  cat("Tamaño de cuenca:", attr$attractors[[i]]$basinSize, "\n")
+}
+
+# Según el artículo, los genes clave son:
+# - AP1, AP2 (genes A): Sépalos
+# - AP3, PI (genes B): Pétalos y Estambres
+# - AG (gen C): Estambres y Carpelos
+
+# Puedes identificar los atractores comparando con la Figura 1 del artículo
+# o usando la función plotAttractors(attr){r}
+```
